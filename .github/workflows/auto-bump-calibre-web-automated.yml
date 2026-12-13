@@ -1,0 +1,103 @@
+name: Auto-bump Calibre-Web Automated
+
+# Checks the upstream release feed once a day and creates a new Umbrel app
+# release by bumping version + image tag. Major updates are only reported.
+on:
+  schedule:
+    - cron: "17 4 * * *" # daily at 04:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+
+jobs:
+  check-updates:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: master
+
+      - name: Fetch latest upstream release
+        id: upstream
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG=$(gh api repos/crocodilestick/Calibre-Web-Automated/releases/latest --jq .tag_name)
+          VERSION="${TAG#v}"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Upstream latest: $VERSION"
+
+      - name: Compare versions
+        id: compare
+        env:
+          NEW: ${{ steps.upstream.outputs.version }}
+        run: |
+          python3 - <<'PY'
+          import os, re, pathlib
+          new = os.environ["NEW"]
+          manifest = pathlib.Path("kegesch-calibre-web-automated/umbrel-app.yml")
+          cur = re.search(r'^version:\s*"?([\d.]+)"?', manifest.read_text(encoding="utf-8"), re.M).group(1)
+          v = lambda s: tuple(int(x) for x in s.split("."))
+          cur_v, new_v = v(cur), v(new)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"current={cur}\n")
+              if new_v <= cur_v:
+                  f.write("action=none\n")
+              elif new_v[0] != cur_v[0]:
+                  f.write("action=major\n")
+              else:
+                  f.write("action=bump\n")
+          PY
+
+      - name: Verify the upstream image exists
+        if: steps.compare.outputs.action == 'bump'
+        env:
+          NEW: ${{ steps.upstream.outputs.version }}
+        run: |
+          docker manifest inspect "ghcr.io/crocodilestick/calibre-web-automated:v$NEW" > /dev/null
+          echo "Image v$NEW is available"
+
+      - name: Bump manifest version and image tag
+        if: steps.compare.outputs.action == 'bump'
+        env:
+          NEW: ${{ steps.upstream.outputs.version }}
+          CUR: ${{ steps.compare.outputs.current }}
+        run: |
+          python3 - <<'PY'
+          import os, re, pathlib
+          new, cur = os.environ["NEW"], os.environ["CUR"]
+          manifest = pathlib.Path("kegesch-calibre-web-automated/umbrel-app.yml")
+          compose = pathlib.Path("kegesch-calibre-web-automated/docker-compose.yml")
+          manifest.write_text(manifest.read_text(encoding="utf-8").replace(f'version: "{cur}"', f'version: "{new}"', 1), encoding="utf-8")
+          compose.write_text(re.sub(r'(calibre-web-automated:)v?[\d.]+', rf'\1v{new}', compose.read_text(encoding="utf-8"), count=1), encoding="utf-8")
+          PY
+
+      - name: Commit and push the new app release
+        if: steps.compare.outputs.action == 'bump'
+        env:
+          NEW: ${{ steps.upstream.outputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add kegesch-calibre-web-automated/umbrel-app.yml kegesch-calibre-web-automated/docker-compose.yml
+          git commit -m "Bump Calibre-Web Automated to $NEW"
+          git push
+
+      - name: Open an issue for a major update
+        if: steps.compare.outputs.action == 'major'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEW: ${{ steps.upstream.outputs.version }}
+          CUR: ${{ steps.compare.outputs.current }}
+        run: |
+          TITLE="Major update Calibre-Web Automated $NEW (current $CUR)"
+          if gh issue list --state open --search "Major update Calibre-Web Automated $NEW in:title" --json number | grep -q '"number"'; then
+            echo "Issue for $NEW already exists."
+            exit 0
+          fi
+          gh issue create \
+            --title "$TITLE" \
+            --body "Upstream released **v$NEW** (current: $CUR). Major updates are not applied automatically. Please review the [release notes](https://github.com/crocodilestick/Calibre-Web-Automated/releases/tag/v$NEW) and bump \`version\` in \`kegesch-calibre-web-automated/umbrel-app.yml\` plus the image tag in \`docker-compose.yml\` manually."

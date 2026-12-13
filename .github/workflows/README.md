@@ -159,7 +159,33 @@ build-args: |
 - Verify Dockerfile syntax
 - Ensure base images are accessible
 
-### Additional Resources
+### Auto-bump Calibre-Web Automated
+
+Keeps the `kegesch-calibre-web-automated` app in sync with upstream releases. No Docker build is involved: the app uses the published `ghcr.io/crocodilestick/calibre-web-automated` image directly.
+
+### Schedule
+
+- Runs daily at 04:17 UTC via `schedule`, and can be triggered manually via `workflow_dispatch` (useful for testing).
+
+### Behaviour
+
+1. Reads the latest stable release tag from `crocodilestick/Calibre-Web-Automated` via the GitHub API.
+2. Reads the current `version` from `kegesch-calibre-web-automated/umbrel-app.yml`.
+3. Compares the versions:
+   - **Same major, higher minor/patch** → verifies the new image exists, updates `version:` in `umbrel-app.yml` and the image tag in `docker-compose.yml`, then commits and pushes to `master`. This is the new Umbrel app release; umbrelOS picks it up on the next store refresh.
+   - **New major version** → skipped; an issue is opened (once) with a link to the upstream release notes for manual review.
+   - **No newer version** → nothing changes, no commit, no issue.
+4. The job is idempotent: repeated runs on the same version are no-ops.
+
+### Permissions
+
+Requires `contents: write` (commit/push) and `issues: write` (major-update issue). In this repository these are declared in the workflow itself; the repository must allow write permissions for GitHub Actions.
+
+### Adapting to other apps
+
+The same pattern works for any app that consumes an upstream image tag. For apps with a locally built image (`kegesch-calibre-web`, `kegesch-pilot`, ...) the version is additionally hard-coded in the matching `build-*.yml` metadata tags and must be updated there too.
+
+## Additional Resources
 
 - [GitHub Container Registry Documentation](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)
 - [Docker Build Push Action](https://github.com/docker/build-push-action)
