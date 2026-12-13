@@ -165,7 +165,7 @@ Keeps the `kegesch-calibre-web-automated` app in sync with upstream releases. No
 
 ### Schedule
 
-- Runs daily at 04:17 UTC via `schedule`, and can be triggered manually via `workflow_dispatch` (useful for testing).
+- Runs once a month on the 1st at 04:17 UTC via `schedule`, and can be triggered manually via `workflow_dispatch` (useful for testing).
 
 ### Behaviour
 
